@@ -124,9 +124,10 @@ td img{width:36px;height:36px;border-radius:50%;object-fit:cover;vertical-align:
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b id="who"></b><button class="btn sm red" id="lo" style="margin:0">تسجيل الخروج</button></div>
         <div class="sub"><button class="on" id="c-own">Owner</button><button id="c-adm">Admin</button></div>
         <div id="c-ownP"><b>أعضاء Owner</b><div id="ownOut"></div><hr>
-          <b>أكواد الإدارة</b><p class="mu">اكتب أنت الكود الذي تريده وأرسله للشخص. من يدخل به يظهر في صفحة Admin ولديه تحكم كامل عدا طردك.</p>
-          <input id="nl" placeholder="وصف/اسم الشخص (اختياري)"><input id="nc" autocapitalize="off" placeholder="اكتب الكود (6 أحرف على الأقل)">
-          <button class="btn" id="na">إضافة كود</button><div id="codeOut"></div></div>
+          <b>أكواد الإدارة</b><p class="mu">اكتب أنت الكود الذي تريده وأرسله للشخص. بعد إنشاء أو حذف أي كود: نزّل ملف codes.json وارفعه إلى GitHub بجانب index.html (استبدل القديم)، وبعدها يعمل الكود من أي جهاز ويظهر صاحبه في صفحة Admin.</p>
+          <p class="mu" id="cst"></p><input id="nl" placeholder="وصف/اسم الشخص (اختياري)"><input id="nc" autocapitalize="off" placeholder="اكتب الكود (6 أحرف على الأقل)">
+          <button class="btn" id="na">إضافة كود</button>
+          <button class="btn gr" id="dl" style="margin-top:8px">⬇️ تنزيل codes.json (ارفعه إلى GitHub)</button><div id="codeOut"></div></div>
         <div id="c-admP" style="display:none"><b>أعضاء Admin</b><div id="admOut"></div><hr><b>إدارة المواد</b>
           <div style="display:flex;gap:8px;margin-top:6px"><input id="sn" placeholder="اسم مادة جديدة" style="margin:0"><button class="btn sm" id="sa">إضافة</button></div><div id="subMgr"></div></div>
       </div>
@@ -456,18 +457,14 @@ $('rsf').onchange=async e=>{
   e.target.value='';
 };
 // ===== المواد + الصلاحيات + وضع التحرير =====
-const FB='';  // ضع هنا رابط Firebase Realtime Database لتعمل الأكواد من أي جهاز، مثال: https://اسم-مشروعك-default-rtdb.firebaseio.com
-const cloudGet=async k=>{if(!FB)return undefined;try{const r=await fetch(`${FB.replace(/\/$/,'')}/attendance/${k}.json`);return r.ok?await r.json():undefined}catch(e){return undefined}};
-const cloudSet=async(k,v)=>{if(!FB)return;try{await fetch(`${FB.replace(/\/$/,'')}/attendance/${k}.json`,{method:'PUT',body:JSON.stringify(v)})}catch(e){}};
-const strip=c=>({id:c.id,label:c.label||'',h:c.h}); // المحفوظ سحابياً: بصمة الكود فقط وليس الكود نفسه
-async function saveCodes(){store('codes',codes);await cloudSet('codes',codes.map(strip))}
-async function saveMembers(){store('members',members);await cloudSet('members',members)}
+// أكواد الإدارة المشتركة: ملف codes.json بجانب index.html على GitHub (بدون أي خدمة خارجية)
+let shared=null; // null = الملف غير متاح بعد
 async function pullCloud(){
-  const arr=v=>v?(Array.isArray(v)?v:Object.values(v)):[];
-  const c=await cloudGet('codes'),m=await cloudGet('members');
-  if(c!==undefined){const old=codes;codes=arr(c).map(x=>({...x,v:(old.find(o=>o.id===x.id)||{}).v}));store('codes',codes)}
-  if(m!==undefined){members=arr(m);store('members',members)}
+  try{const r=await fetch('codes.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)return;const d=await r.json();shared=Array.isArray(d)?d:(d.codes||[])}catch(e){}
 }
+const allCodes=()=>[...codes,...(shared||[]).filter(x=>!codes.some(c=>c.h===x.h))];
+async function saveCodes(){store('codes',codes)}
+async function saveMembers(){store('members',members)}
 const OWNER_HASH='ae33d42a804630b652855e05ae65aa843e4593d8a5576755ddbbe268932be8bb';
 let subjects=load('subjects',['الرياضيات','ميكانيك هندسي','رسم هندسي','انكليزي','الحقوق','جيولوجيا'].map((n,i)=>({id:'s'+(i+1),name:n})));
 let activeSub=load('active',null),viewSub=null,members=load('members',[]),codes=load('codes',[]);
@@ -477,7 +474,7 @@ const subName=id=>(subjects.find(s=>s.id===id)||{name:'—'}).name;
 const activeOk=()=>!!activeSub&&subjects.some(s=>s.id===activeSub);
 const sha=async t=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('att|'+t.trim().toUpperCase())))).map(b=>b.toString(16).padStart(2,'0')).join('');
 function sess(){try{const s=JSON.parse(sessionStorage.getItem('sess'));if(!s)return null;
-  if(s.role==='admin'&&(!codes.some(c=>c.id===s.cid)||!members.some(m=>m.cid===s.cid&&m.name===s.name)))return null;return s}catch(e){return null}}
+  if(s.role==='admin'&&(!allCodes().some(c=>c.id===s.cid)||!members.some(m=>m.cid===s.cid&&m.name===s.name)))return null;return s}catch(e){return null}}
 const isCtl=()=>!!sess(),isOwner=()=>{const s=sess();return !!s&&s.role==='owner'};
 
 // صفحات المواد داخل تسجيل الحضور
@@ -510,15 +507,17 @@ function renderCtl(){
   if(!s)return;
   $('who').textContent=`${s.name} — ${ow?'Owner':'Admin'}`;$('c-own').style.display=ow?'':'none';
   if(!ow)ctlP('adm');else if($('c-ownP').style.display==='none'&&$('c-admP').style.display==='none')ctlP('own');
+  $('cst').textContent=shared===null?'ملف codes.json غير موجود على الموقع بعد: الأكواد تعمل على هذا الجهاز فقط':`ملف codes.json متصل (${shared.length} كود): الأكواد المرفوعة تعمل من أي جهاز`;
   const mm=r=>members.filter(m=>m.role===r).map(m=>`<div class="row"><span>👤 ${esc(m.name)}</span><span class="mu">${new Date(m.since).toLocaleDateString('ar-IQ')}</span>${r==='admin'&&ow?`<button class="btn sm red" style="margin:0 auto 0 0" onclick="revoke('${m.cid}')">طرد</button>`:''}</div>`).join('')||'<p class="mu">لا يوجد أعضاء</p>';
   $('ownOut').innerHTML=mm('owner');$('admOut').innerHTML=mm('admin');
-  $('codeOut').innerHTML=codes.map(c=>`<div class="row"><span>🔑 <b dir="ltr">${c.v?esc(c.v):'(كود قديم غير معروض)'}</b> <small class="mu">${esc(c.label||'')}</small></span><span class="t">${c.v?`<button class="del" title="نسخ الكود" data-v="${esc(c.v)}" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.dataset.v)">📋</button>`:''}<button class="del" title="حذف الكود" onclick="revoke('${c.id}')">🗑</button></span></div>`).join('')||'<p class="mu">لا توجد أكواد.</p>';
+  $('codeOut').innerHTML=codes.map(c=>`<div class="row"><span>🔑 <b dir="ltr">${c.v?esc(c.v):'(كود قديم غير معروض)'}</b> <small class="mu">${esc(c.label||'')} ${shared&&shared.some(x=>x.h===c.h)?'✅ مرفوع':'⚠️ لم يُرفع بعد'}</small></span><span class="t">${c.v?`<button class="del" title="نسخ الكود" data-v="${esc(c.v)}" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.dataset.v)">📋</button>`:''}<button class="del" title="حذف الكود" onclick="revoke('${c.id}')">🗑</button></span></div>`).join('')||'<p class="mu">لا توجد أكواد.</p>';
   $('subMgr').innerHTML=subjects.map(x=>`<div class="row"><span>${esc(x.name)}</span><span class="t"><button class="del" onclick="renSub('${x.id}')">✎</button><button class="del" onclick="delSub('${x.id}')">🗑</button></span></div>`).join('');
 }
 async function revoke(cid){if(!isOwner()||!confirm('طرد هذا العضو وإلغاء كوده؟'))return;members=members.filter(m=>m.cid!==cid);codes=codes.filter(c=>c.id!==cid);await saveMembers();await saveCodes();renderCtl()}
-$('na').onclick=async()=>{if(!isOwner())return;const c=$('nc').value.trim();if(c.length<6)return alert('الكود قصير (6 أحرف على الأقل)');
+$('na').onclick=async()=>{if(!isOwner())return;const c=$('nc').value.trim();if(c.length<8)return alert('استخدم كوداً طويلاً (8 أحرف على الأقل، والأفضل 12 فأكثر) لأن بصمته ستكون داخل ملف على GitHub');
   const h=await sha(c);if(h===OWNER_HASH||codes.some(x=>x.h===h))return alert('هذا الكود مستخدم مسبقاً');
   codes.push({id:'c'+Date.now(),label:$('nl').value.trim(),h,v:c});await saveCodes();$('nc').value='';$('nl').value='';renderCtl()};
+$('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(codes.map(c=>({id:c.id,label:c.label||'',h:c.h})),null,1)],{type:'application/json'}));a.download='codes.json';a.click()};
 $('sa').onclick=()=>{if(!isCtl())return;const n=$('sn').value.trim();if(!n)return;subjects.push({id:'s'+Date.now(),name:n});store('subjects',subjects);$('sn').value='';renderCtl();renderSubs()};
 function renSub(id){if(!isCtl())return;const s=subjects.find(x=>x.id===id),n=prompt('اسم المادة:',s.name);if(n&&n.trim()){s.name=n.trim();store('subjects',subjects);renderCtl();renderSubs()}}
 function delSub(id){if(!isCtl()||!confirm('حذف هذه المادة؟ (تبقى سجلات الحضور السابقة)'))return;subjects=subjects.filter(x=>x.id!==id);if(activeSub===id){activeSub=null;store('active',null)}store('subjects',subjects);renderCtl();renderSubs()}
@@ -534,12 +533,12 @@ $('cl').onclick=async()=>{
   let h;try{h=await sha(cd)}catch(e){return er.textContent='المتصفح لا يدعم التشفير هنا. افتح الموقع عبر رابط https'}
   await pullCloud();
   let role=null,cid=null;
-  if(h===OWNER_HASH)role='owner';else{const c=codes.find(x=>x.h===h);if(c){role='admin';cid=c.id}}
+  if(h===OWNER_HASH)role='owner';else{const c=allCodes().find(x=>x.h===h);if(c){role='admin';cid=c.id}}
   if(role&&role!==loginMode){er.textContent='هذا الكود لا يخص قائمة '+(loginMode==='owner'?'Owner':'Admin')+'، اختر القائمة الصحيحة';return}
-  if(!role){if(++fails>=5){lockUntil=Date.now()+60000;fails=0}return er.textContent='الكود غير صحيح'}
+  if(!role){if(++fails>=5){lockUntil=Date.now()+60000;fails=0}return er.textContent='الكود غير صحيح'+(loginMode==='admin'?' — إذا أنشأ Owner هذا الكود حديثاً فيجب أن يرفع ملف codes.json إلى GitHub أولاً':'')}
   fails=0;er.textContent='';
   if(!members.some(m=>m.role===role&&m.name===nm&&m.cid===cid))members.push({name:nm,role,cid,since:new Date().toISOString()});
-  await saveMembers();sessionStorage.setItem('sess',JSON.stringify({name:nm,role,cid}));$('cc').value='';applyLock();renderCtl();renderSubs();if(!ready)startCam();
+  await saveMembers();sessionStorage.setItem('sess',JSON.stringify({name:nm,role,cid}));$('cc').value='';applyLock();renderCtl();renderSubs();if(!ready)startCam();pullCloud();
 };
 $('lo').onclick=()=>{sessionStorage.removeItem('sess');stopEdit();applyLock();renderCtl()};
 
