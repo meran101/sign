@@ -116,9 +116,10 @@ td img{width:36px;height:36px;border-radius:50%;object-fit:cover;vertical-align:
       <div id="sbList"></div><div id="sbView"></div>
     </div>
     <div class="pane" id="p-ctl">
-      <div id="ctlIn"><h3>التحكم: تسجيل الدخول</h3>
+      <div id="ctlIn"><div class="sub"><button class="on" id="l-own">Owner</button><button id="l-adm">Admin</button></div>
+        <h3 id="lt" style="margin:6px 0">دخول Owner</h3>
         <input id="cn" placeholder="الاسم"><input id="cc" type="password" autocomplete="off" autocapitalize="off" placeholder="كود الدخول">
-        <button class="btn" id="cl">دخول</button><p class="mu" id="cerr" style="color:var(--er)"></p></div>
+        <button class="btn" id="cl">دخول Owner</button><p class="mu" id="cerr" style="color:var(--er)"></p></div>
       <div id="ctlOut" style="display:none">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b id="who"></b><button class="btn sm red" id="lo" style="margin:0">تسجيل الخروج</button></div>
         <div class="sub"><button class="on" id="c-own">Owner</button><button id="c-adm">Admin</button></div>
@@ -521,6 +522,11 @@ $('na').onclick=async()=>{if(!isOwner())return;const c=$('nc').value.trim();if(c
 $('sa').onclick=()=>{if(!isCtl())return;const n=$('sn').value.trim();if(!n)return;subjects.push({id:'s'+Date.now(),name:n});store('subjects',subjects);$('sn').value='';renderCtl();renderSubs()};
 function renSub(id){if(!isCtl())return;const s=subjects.find(x=>x.id===id),n=prompt('اسم المادة:',s.name);if(n&&n.trim()){s.name=n.trim();store('subjects',subjects);renderCtl();renderSubs()}}
 function delSub(id){if(!isCtl()||!confirm('حذف هذه المادة؟ (تبقى سجلات الحضور السابقة)'))return;subjects=subjects.filter(x=>x.id!==id);if(activeSub===id){activeSub=null;store('active',null)}store('subjects',subjects);renderCtl();renderSubs()}
+let loginMode='owner';
+function setLM(m){loginMode=m;const t='دخول '+(m==='owner'?'Owner':'Admin');
+  $('l-own').classList.toggle('on',m==='owner');$('l-adm').classList.toggle('on',m==='admin');
+  $('lt').textContent=t;$('cl').textContent=t;$('cerr').textContent='';$('cc').value=''}
+$('l-own').onclick=()=>setLM('owner');$('l-adm').onclick=()=>setLM('admin');
 $('cl').onclick=async()=>{
   const nm=$('cn').value.trim(),cd=$('cc').value,er=$('cerr');
   if(Date.now()<lockUntil)return er.textContent='محاولات كثيرة، انتظر دقيقة ثم أعد المحاولة';
@@ -529,6 +535,7 @@ $('cl').onclick=async()=>{
   await pullCloud();
   let role=null,cid=null;
   if(h===OWNER_HASH)role='owner';else{const c=codes.find(x=>x.h===h);if(c){role='admin';cid=c.id}}
+  if(role&&role!==loginMode){er.textContent='هذا الكود لا يخص قائمة '+(loginMode==='owner'?'Owner':'Admin')+'، اختر القائمة الصحيحة';return}
   if(!role){if(++fails>=5){lockUntil=Date.now()+60000;fails=0}return er.textContent='الكود غير صحيح'}
   fails=0;er.textContent='';
   if(!members.some(m=>m.role===role&&m.name===nm&&m.cid===cid))members.push({name:nm,role,cid,since:new Date().toISOString()});
