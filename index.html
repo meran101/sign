@@ -455,6 +455,18 @@ $('rsf').onchange=async e=>{
   e.target.value='';
 };
 // ===== المواد + الصلاحيات + وضع التحرير =====
+const FB='';  // ضع هنا رابط Firebase Realtime Database لتعمل الأكواد من أي جهاز، مثال: https://اسم-مشروعك-default-rtdb.firebaseio.com
+const cloudGet=async k=>{if(!FB)return undefined;try{const r=await fetch(`${FB.replace(/\/$/,'')}/attendance/${k}.json`);return r.ok?await r.json():undefined}catch(e){return undefined}};
+const cloudSet=async(k,v)=>{if(!FB)return;try{await fetch(`${FB.replace(/\/$/,'')}/attendance/${k}.json`,{method:'PUT',body:JSON.stringify(v)})}catch(e){}};
+const strip=c=>({id:c.id,label:c.label||'',h:c.h}); // المحفوظ سحابياً: بصمة الكود فقط وليس الكود نفسه
+async function saveCodes(){store('codes',codes);await cloudSet('codes',codes.map(strip))}
+async function saveMembers(){store('members',members);await cloudSet('members',members)}
+async function pullCloud(){
+  const arr=v=>v?(Array.isArray(v)?v:Object.values(v)):[];
+  const c=await cloudGet('codes'),m=await cloudGet('members');
+  if(c!==undefined){const old=codes;codes=arr(c).map(x=>({...x,v:(old.find(o=>o.id===x.id)||{}).v}));store('codes',codes)}
+  if(m!==undefined){members=arr(m);store('members',members)}
+}
 const OWNER_HASH='ae33d42a804630b652855e05ae65aa843e4593d8a5576755ddbbe268932be8bb';
 let subjects=load('subjects',['الرياضيات','ميكانيك هندسي','رسم هندسي','انكليزي','الحقوق','جيولوجيا'].map((n,i)=>({id:'s'+(i+1),name:n})));
 let activeSub=load('active',null),viewSub=null,members=load('members',[]),codes=load('codes',[]);
@@ -499,13 +511,13 @@ function renderCtl(){
   if(!ow)ctlP('adm');else if($('c-ownP').style.display==='none'&&$('c-admP').style.display==='none')ctlP('own');
   const mm=r=>members.filter(m=>m.role===r).map(m=>`<div class="row"><span>👤 ${esc(m.name)}</span><span class="mu">${new Date(m.since).toLocaleDateString('ar-IQ')}</span>${r==='admin'&&ow?`<button class="btn sm red" style="margin:0 auto 0 0" onclick="revoke('${m.cid}')">طرد</button>`:''}</div>`).join('')||'<p class="mu">لا يوجد أعضاء</p>';
   $('ownOut').innerHTML=mm('owner');$('admOut').innerHTML=mm('admin');
-  $('codeOut').innerHTML=codes.map(c=>`<div class="row"><span>🔑 ${esc(c.label||'بدون وصف')}</span><button class="btn sm red" style="margin:0 auto 0 0" onclick="revoke('${c.id}')">حذف الكود</button></div>`).join('')||'<p class="mu">لا توجد أكواد.</p>';
+  $('codeOut').innerHTML=codes.map(c=>`<div class="row"><span>🔑 <b dir="ltr">${c.v?esc(c.v):'(كود قديم غير معروض)'}</b> <small class="mu">${esc(c.label||'')}</small></span><span class="t">${c.v?`<button class="del" title="نسخ الكود" data-v="${esc(c.v)}" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.dataset.v)">📋</button>`:''}<button class="del" title="حذف الكود" onclick="revoke('${c.id}')">🗑</button></span></div>`).join('')||'<p class="mu">لا توجد أكواد.</p>';
   $('subMgr').innerHTML=subjects.map(x=>`<div class="row"><span>${esc(x.name)}</span><span class="t"><button class="del" onclick="renSub('${x.id}')">✎</button><button class="del" onclick="delSub('${x.id}')">🗑</button></span></div>`).join('');
 }
-function revoke(cid){if(!isOwner()||!confirm('طرد هذا العضو وإلغاء كوده؟'))return;members=members.filter(m=>m.cid!==cid);codes=codes.filter(c=>c.id!==cid);store('members',members);store('codes',codes);renderCtl()}
+async function revoke(cid){if(!isOwner()||!confirm('طرد هذا العضو وإلغاء كوده؟'))return;members=members.filter(m=>m.cid!==cid);codes=codes.filter(c=>c.id!==cid);await saveMembers();await saveCodes();renderCtl()}
 $('na').onclick=async()=>{if(!isOwner())return;const c=$('nc').value.trim();if(c.length<6)return alert('الكود قصير (6 أحرف على الأقل)');
   const h=await sha(c);if(h===OWNER_HASH||codes.some(x=>x.h===h))return alert('هذا الكود مستخدم مسبقاً');
-  codes.push({id:'c'+Date.now(),label:$('nl').value.trim(),h});store('codes',codes);$('nc').value='';$('nl').value='';renderCtl()};
+  codes.push({id:'c'+Date.now(),label:$('nl').value.trim(),h,v:c});await saveCodes();$('nc').value='';$('nl').value='';renderCtl()};
 $('sa').onclick=()=>{if(!isCtl())return;const n=$('sn').value.trim();if(!n)return;subjects.push({id:'s'+Date.now(),name:n});store('subjects',subjects);$('sn').value='';renderCtl();renderSubs()};
 function renSub(id){if(!isCtl())return;const s=subjects.find(x=>x.id===id),n=prompt('اسم المادة:',s.name);if(n&&n.trim()){s.name=n.trim();store('subjects',subjects);renderCtl();renderSubs()}}
 function delSub(id){if(!isCtl()||!confirm('حذف هذه المادة؟ (تبقى سجلات الحضور السابقة)'))return;subjects=subjects.filter(x=>x.id!==id);if(activeSub===id){activeSub=null;store('active',null)}store('subjects',subjects);renderCtl();renderSubs()}
@@ -514,12 +526,13 @@ $('cl').onclick=async()=>{
   if(Date.now()<lockUntil)return er.textContent='محاولات كثيرة، انتظر دقيقة ثم أعد المحاولة';
   if(!nm||!cd)return er.textContent='اكتب الاسم والكود';
   let h;try{h=await sha(cd)}catch(e){return er.textContent='المتصفح لا يدعم التشفير هنا. افتح الموقع عبر رابط https'}
+  await pullCloud();
   let role=null,cid=null;
   if(h===OWNER_HASH)role='owner';else{const c=codes.find(x=>x.h===h);if(c){role='admin';cid=c.id}}
   if(!role){if(++fails>=5){lockUntil=Date.now()+60000;fails=0}return er.textContent='الكود غير صحيح'}
   fails=0;er.textContent='';
   if(!members.some(m=>m.role===role&&m.name===nm&&m.cid===cid))members.push({name:nm,role,cid,since:new Date().toISOString()});
-  store('members',members);sessionStorage.setItem('sess',JSON.stringify({name:nm,role,cid}));$('cc').value='';applyLock();renderCtl();renderSubs();if(!ready)startCam();
+  await saveMembers();sessionStorage.setItem('sess',JSON.stringify({name:nm,role,cid}));$('cc').value='';applyLock();renderCtl();renderSubs();if(!ready)startCam();
 };
 $('lo').onclick=()=>{sessionStorage.removeItem('sess');stopEdit();applyLock();renderCtl()};
 
@@ -567,12 +580,13 @@ $('t-b').oninput=e=>{const el=need();if(el)setStyle(el,'backgroundColor',e.targe
 const fs=d=>{const el=need();if(el)setStyle(el,'fontSize',Math.max(8,parseFloat(getComputedStyle(el).fontSize)+d)+'px')};
 $('t-p').onclick=()=>fs(2);$('t-m').onclick=()=>fs(-2);
 $('t-rs').onclick=()=>{if(confirm('إرجاع كل تعديلات التصميم إلى الشكل الافتراضي؟')){site={e:{},x:[]};saveSite();location.reload()}};
-setInterval(()=>{if(editing&&!sess())stopEdit();if(!sess())applyLock();renderCtl()},30000);
+setInterval(async()=>{await pullCloud();if(editing&&!sess())stopEdit();if(!sess())applyLock();renderCtl()},30000);
 function applyLock(){
   const ok=!!sess();document.body.classList.toggle('locked',!ok);
   if(!ok){if(ready)stopCam();if(tab!=='ctl')document.querySelector('.tabs button[data-t="ctl"]').click()}
 }
 eidAll();applySite();renderSubs();renderCtl();applyLock();
+pullCloud().then(()=>{renderCtl();if(!sess())applyLock()});
 init();
 </script>
 </body>
